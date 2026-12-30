@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/navigation/app_routes.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_typography.dart';
@@ -110,6 +111,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               label: 'Show Tutorial',
                               value: settings.showTutorial,
                               onChanged: settings.setShowTutorial,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: AppSpacing.md),
+
+                        // Profile, stats and cosmetic collection.
+                        SettingCard(
+                          divider: false,
+                          children: [
+                            AppTextButton(
+                              key: const Key('profile-link-btn'),
+                              label: 'Profile, Stats & Collection',
+                              icon: Icons.person_rounded,
+                              expand: true,
+                              onPressed: () =>
+                                  Navigator.of(context).pushNamed(
+                                    AppRoutes.profile,
+                                  ),
                             ),
                           ],
                         ),

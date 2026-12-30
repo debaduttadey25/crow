@@ -6,21 +6,23 @@ A crow-themed rooftop arcade game for portrait phones, built with Flutter.
 
 You are a rooftop crow with sixty seconds on the clock. Drag anywhere in the
 arena to fly, grab glowing shinies (coins, keys, diamonds), and carry up to
-three at a time back to the nest at the top of the roof. Each shiny you bank is
-worth 10 points. Bump into a rooftop cat or night guard and you drop everything
-you are carrying — and lose a moment to the stagger.
+three at a time back to the nest at the top of the roof. Shinies are worth
+points when banked (coin 10, key 20, diamond 30), with a full-load bonus and a
+combo multiplier for consecutive banks. Bump into a rooftop cat or night guard
+and you drop everything you are carrying — and lose a moment to the stagger.
 
 ## Screens
 
 | # | Screen | Route | What it does |
 |---|--------|-------|--------------|
-| 1 | **Landing** | `/` | Full-bleed dusk rooftop illustration, crow emblem, "Crow's Cache" title, tagline, best-score chip, orange **PLAY** button and a quiet **Settings** link. |
-| 2 | **Settings** | `/settings` | Sound / Music / Vibration toggles, Easy–Normal–Hard difficulty segmented control, Show Tutorial toggle, two-tap **Reset Best Score**, and the `v1.0` / "Made with Flutter" footer. Every row is a 48px+ touch target. |
-| 3 | **Ready** | `/ready` | Darkened preview of the arena with the HUD in its starting state (score 0, carry 0/3, timer 60s), a centred "Ready?" card, and a 96px countdown ring that ticks 3 → 2 → 1 and starts the round automatically. Tapping the card starts immediately. |
-| 4 | **Playing zone** | `/game` | Translucent HUD pills (score, timer, carry + three dots), the illustrated rooftop arena, a virtual joystick ring in the bottom-left that brightens while touched, and a pause button in the bottom-right. A round summary card appears only when the clock reaches zero. |
+| 1 | **Landing** | `/` | Full-bleed dusk rooftop illustration, crow emblem, "Crow's Cache" title, tagline, best-score chip, orange **PLAY** button, a quiet **Settings** link and a **Profile** shortcut in the top bar. |
+| 2 | **Settings** | `/settings` | Sound / Music / Vibration toggles, Easy–Normal–Hard difficulty segmented control, Show Tutorial toggle, a **Profile, Stats & Collection** shortcut, two-tap **Reset Best Score** (clears personal bests, daily bests and lifetime stats), and the `v1.0` / "Made with Flutter" footer. Every row is a 48px+ touch target. |
+| 3 | **Profile** | `/profile` | Feather wallet, personal bests (Easy / Normal / Hard, Marathon and today's Daily), lifetime stats and the cosmetics shop where feathers unlock and equip crow skins and nest styles. |
+| 4 | **Ready** | `/ready` | Darkened preview of the arena with the HUD preview (score 0, carry 0/3, mode-dependent timer), a centred "Ready?" card, a 96px countdown ring that ticks 3 → 2 → 1 and starts the round automatically, and a **Classic / Marathon / Daily** mode selector with a one-line description and personal best for the selected mode. Tapping the card starts immediately. |
+| 5 | **Playing zone** | `/game` | Translucent HUD pills (score with combo badge, timer, carry + three dots), the illustrated rooftop arena, a virtual joystick ring in the bottom-left, and a pause button in the bottom-right. Active power-ups, Marathon and Daily modifiers show as small badges in the arena. When "Show Tutorial" is on, a three-step coach-mark card appears before the round and holds the clock until dismissed. Pausing opens a menu with **Resume**, **Restart round** and **Quit to Home**. A round summary card with four stat tiles, feathers earned and best score appears when the clock reaches zero. |
 
-There is no bottom navigation bar; the four screens form a single flow —
-Landing → Ready → Playing — with Settings as a side trip from Landing.
+There is no bottom navigation bar; the main flow is
+Landing → Ready → Playing, with Settings and Profile as side trips.
 
 ## Gameplay
 
@@ -28,21 +30,57 @@ Landing → Ready → Playing — with Settings as a side trip from Landing.
   where your finger landed becomes the joystick vector (clamped to unit
   length), so the crow turns and accelerates smoothly. The bottom-left ring
   mirrors that vector.
-- **Scoring** — every shiny carried back to the teal nest ring banks
-  **+10 points** per item (`+30` for a full load). The score is saved as the
-  new best the moment it passes your stored best.
-- **Hazards** — cats and guards patrol fixed loops. A collision drops all
-  carried shinies (they respawn on the roof), staggers the crow briefly and
-  grants a short invulnerability window so you can escape.
+- **Scoring** — every shiny carried back to the teal nest ring banks its
+  value: coin **10**, key **20**, diamond **30** (carried shinies orbit the
+  crow in their own colours). Banking a full load of three adds a **+20**
+  bonus, and each consecutive bank without getting caught raises a combo
+  multiplier by 0.25x (up to 2x). Any hazard hit resets the combo streak. The
+  score is saved as the new best the moment it passes your stored best.
+- **Hazards** — cats nap in cycles, wake up and lunge at a nearby crow, then
+  cool down before pouncing again; guards patrol random waypoints and speed
+  up while alerted by the crow entering their vision cone (shown as a
+  flashlight cone with a pulsing "!"). A collision drops all carried shinies
+  (they respawn on the roof), staggers the crow briefly, triggers a short
+  hit-stop freeze and screen shake, and grants an invulnerability window so
+  you can escape.
+- **Power-ups** — special pickups appear periodically with a despawn timer
+  ring: the **Golden Feather** grants a 5s speed boost (with a sparkle trail)
+  plus a one-hit shield, the **Alarm Clock** adds 5 seconds to the clock, and
+  the **Black Hole Feather** instantly banks whatever you are carrying (or
+  pays a +15 bonus when your talons are empty). Active effects show as small
+  badges in the arena.
+- **Game modes** — **Classic** is the 60 second heist. **Marathon** starts
+  with only 20 seconds and every bank adds **+4s** to the clock. **Daily**
+  plays a 60 second round on a date-seeded shiny layout with one rotating
+  modifier: Gold Rush (+50% shiny value), Diamond Rain (diamonds worth
+  double), Feather Frenzy (power-ups appear twice as often), Golden Hour
+  (full loads pay +40 and banks add +1s) or Clockwork (banks add +2s).
+- **Round summary** — the round-over card lists points banked, shinies
+  banked, shinies dropped, best streak, top bank, a "New best!" badge when
+  earned, and the feathers awarded.
+- **Meta progression** — finished rounds award **feathers** (1 per 10 points,
+  plus +5 for Daily rounds). Feathers unlock cosmetic **crow skins**
+  (Classic, Midnight, Ember, Frost, Royal) and **nest styles** (Twig, Moss,
+  Sunset, Royal) on the Profile screen, and the equipped choices appear in
+  the arena. The Profile screen also tracks per-difficulty, Marathon and
+  daily bests plus lifetime stats (rounds played, shinies banked/collected,
+  best bank streak, shinies dropped).
+- **Tutorial** — the three-step coach-mark card (Drag to fly, Collect shinies,
+  Bank at the nest) pauses the simulation until dismissed and can be turned
+  off from Settings.
 - **Difficulty** — Easy has 2 hazards at a gentle pace, Normal has 3, Hard has
   4 at a quicker pace.
-- **Round** — 60 seconds. Pausing (the pause button or leaving the app) freezes
-  the simulation; the round ends when the timer hits zero with a summary card
-  offering **Play Again** or **Home**.
-- **Persistence** — best score and every preference are stored with
-  `shared_preferences`. A fresh install starts from the design defaults:
-  best score `120`, Sound on, Music on, Vibration off, Normal difficulty,
-  Show Tutorial on.
+- **Pause menu** — pausing (the pause button or leaving the app) freezes the
+  simulation and offers Resume, Restart round and Quit to Home; the round
+  also ends when the timer hits zero with **Play Again** or **Home**.
+- **Audio & haptics** — synthesized WAV cues (pickup, bank, hit, power-up,
+  countdown, round end, UI clicks), a looping music bed, and optional haptic
+  pulses, all controlled by the Sound / Music / Vibration toggles in Settings.
+- **Persistence** — best scores (overall, per difficulty, Marathon and daily),
+  lifetime stats, feathers, unlocked/equipped cosmetics, mode choice and every
+  preference are stored with `shared_preferences`. A fresh install starts from
+  the design defaults: overall best score `120` (Normal), Sound on, Music on,
+  Vibration off, Normal difficulty, Classic mode, Show Tutorial on.
 
 ## Running the app
 
@@ -68,6 +106,7 @@ lib/
   app.dart                      MaterialApp + AppSettingsScope
   core/
     navigation/app_routes.dart  Named routes, fade/slide transitions, route args
+    services/game_audio.dart    Pooled SFX, looping music and haptics (respects Settings)
     theme/
       app_colors.dart           Palette (indigo, dusk purple, orange, gold, cream, teal)
       app_typography.dart       Baloo 2 display + Nunito body/label text styles
@@ -78,20 +117,31 @@ lib/
       app_buttons.dart          PressableScale, primary button, text button, icon button
       hud_chip.dart             HUD pill, best-score chip, carry dots
       setting_controls.dart     Settings card, toggle row, animated switch
-  data/app_settings.dart        Difficulty enum, AppSettings, AppSettingsScope
+  data/app_settings.dart        Difficulty / GameMode / DailyModifier / cosmetics enums,
+                                AppSettings (bests, stats, feathers, unlocks), AppSettingsScope
   features/
     landing/landing_screen.dart
     settings/settings_screen.dart
-    ready/ready_screen.dart
+    profile/profile_screen.dart Bests, lifetime stats and cosmetics shop
+    ready/ready_screen.dart     Countdown card + Classic / Marathon / Daily selector
     game/
-      game_controller.dart      ChangeNotifier simulation: tick, pickups, banking, hazards
-      arena_painter.dart        Rooftop backdrop, entities, nest, shinies, cat, guard, crow
+      game_controller.dart      ChangeNotifier simulation: tick, pickups, banking, hazards,
+                                power-ups, modes, daily modifiers, hit-stop, round summary
+      arena_painter.dart        Rooftop backdrop, entities, nest, shinies, power-ups, cat,
+                                guard vision cones, crow skins
       widgets/joystick_ring.dart
-      game_screen.dart          HUD, arena, joystick input, pause/result overlays
+      game_screen.dart          HUD, arena shake, joystick input, tutorial, pause/result overlays
+assets/
+  images/rooftop_bg.png         Landing / Settings rooftop illustration
+  fonts/                        Baloo 2 and Nunito variable fonts
+  audio/                        Synthesized WAV sound effects and music loop
 test/
-  app_settings_test.dart        Defaults, persistence, best-score rules
-  game_controller_test.dart     Timer, pickups, capacity, banking, hazards, joystick
-  widget_test.dart              Screen flows, settings, countdown, HUD, pause, results
+  app_settings_test.dart        Defaults, persistence, best-score rules, per-mode bests,
+                                lifetime stats, feathers and cosmetics
+  game_controller_test.dart     Timer, pickups, capacity, banking, combo, hazards, power-ups,
+                                dynamic hazards, modes, daily modifiers, hit-stop, restart
+  widget_test.dart              Screen flows, settings, countdown, HUD, pause menu, results,
+                                tutorial, modes, profile and cosmetics
 ```
 
 ## Design notes

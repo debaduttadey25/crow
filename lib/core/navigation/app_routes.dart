@@ -3,14 +3,16 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/app_settings.dart';
 import '../../features/game/game_screen.dart';
 import '../../features/landing/landing_screen.dart';
+import '../../features/profile/profile_screen.dart';
 import '../../features/ready/ready_screen.dart';
 import '../../features/settings/settings_screen.dart';
 import '../theme/app_theme.dart';
 
-/// Named routes for the four full-screen states.
+/// Named routes for the full-screen states.
 abstract final class AppRoutes {
   static const String landing = '/';
   static const String settings = '/settings';
+  static const String profile = '/profile';
   static const String ready = '/ready';
   static const String game = '/game';
 
@@ -19,6 +21,8 @@ abstract final class AppRoutes {
     switch (routeSettings.name) {
       case AppRoutes.settings:
         page = const SettingsScreen();
+      case AppRoutes.profile:
+        page = const ProfileScreen();
       case AppRoutes.ready:
         page = const ReadyScreen();
       case AppRoutes.game:
@@ -26,8 +30,10 @@ abstract final class AppRoutes {
         if (args is GameRouteArgs) {
           page = GameScreen(
             difficulty: args.difficulty,
+            mode: args.mode,
             initialBestScore: args.bestScore,
             onBestScore: args.onBestScore,
+            onRoundFinished: args.onRoundFinished,
             showTutorial: args.showTutorial,
           );
         } else {
@@ -70,11 +76,15 @@ class GameRouteArgs {
     required this.difficulty,
     required this.bestScore,
     required this.onBestScore,
+    this.mode = GameMode.classic,
+    this.onRoundFinished,
     this.showTutorial = false,
   });
 
   final Difficulty difficulty;
   final int bestScore;
   final ValueChanged<int> onBestScore;
+  final GameMode mode;
+  final ValueChanged<GameRoundSummary>? onRoundFinished;
   final bool showTutorial;
 }

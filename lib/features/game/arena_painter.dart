@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/widgets/crow_mascot.dart';
+import '../../data/app_settings.dart';
 import 'game_controller.dart';
 
 // -----------------------------------------------------------------------------
@@ -599,9 +600,19 @@ class ArenaBackdropPainter extends CustomPainter {
 /// Draws every interactive entity of the playing zone: nest, shinies,
 /// hazards, the crow, floating score text and sparkles.
 class ArenaEntitiesPainter extends CustomPainter {
-  ArenaEntitiesPainter(this.controller) : super(repaint: controller);
+  ArenaEntitiesPainter(
+    this.controller, {
+    this.skin = CrowSkin.classic,
+    this.nestStyle = NestStyle.twig,
+  }) : super(repaint: controller);
 
   final GameController controller;
+
+  /// Cosmetic crow skin equipped in the profile.
+  final CrowSkin skin;
+
+  /// Cosmetic nest style equipped in the profile.
+  final NestStyle nestStyle;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -617,6 +628,7 @@ class ArenaEntitiesPainter extends CustomPainter {
       GameTuning.nestRadiusPx,
       time: time,
       bankFlash: controller.bankFlash,
+      style: nestStyle,
     );
 
     // Shinies.
@@ -653,13 +665,49 @@ class ArenaEntitiesPainter extends CustomPainter {
       );
     }
 
+    // Guard vision cones sit on the floor, under the entities.
+    for (final hazard in controller.hazards) {
+      if (hazard.kind != HazardKind.human) continue;
+      _paintGuardVisionCone(
+        canvas,
+        toPx(hazard.position),
+        hazard.facing,
+        hazard.isAlert,
+        time,
+      );
+    }
+
     // Hazards.
     for (final hazard in controller.hazards) {
       final center = toPx(hazard.position);
       final bob = math.sin(time * 3.1 + hazard.path.first.dx * 19) * 0.9;
       final shifted = center + Offset(0, bob);
       if (hazard.kind == HazardKind.cat) {
-        paintCat(canvas, shifted, facing: hazard.facing, size: 52, time: time);
+        if (hazard.isLunging) {
+          canvas.drawCircle(
+            shifted,
+            30,
+            Paint()..color = AppColors.alpha(AppColors.error, 0.22),
+          );
+          canvas.drawCircle(
+            shifted,
+            30,
+            Paint()
+              ..color = AppColors.alpha(AppColors.error, 0.85)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 2,
+          );
+        }
+        paintCat(
+          canvas,
+          shifted,
+          facing: hazard.facing,
+          size: 52,
+          time: hazard.sleeping ? time * 0.35 : time,
+        );
+        if (hazard.sleeping) {
+          _paintSleepZzz(canvas, shifted, time, hazard.path.first.dx);
+        }
       } else {
         paintHuman(
           canvas,
@@ -668,6 +716,9 @@ class ArenaEntitiesPainter extends CustomPainter {
           size: 52,
           time: time,
         );
+        if (hazard.isAlert) {
+          _paintAlertBadge(canvas, shifted, time);
+        }
       }
     }
 
@@ -690,6 +741,7 @@ class ArenaEntitiesPainter extends CustomPainter {
       blinkHidden: blinkHidden,
       shielded: controller.shieldActive,
       carriedKinds: controller.carriedKinds,
+      skin: skin,
       size: 62,
     );
 
@@ -742,7 +794,9 @@ class ArenaEntitiesPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant ArenaEntitiesPainter oldDelegate) =>
-      oldDelegate.controller != controller;
+      oldDelegate.controller != controller ||
+      oldDelegate.skin != skin ||
+      oldDelegate.nestStyle != nestStyle;
 }
 
 /// Static entities shown in the darkened arena preview behind the Ready card.
@@ -824,6 +878,96 @@ class ArenaPreviewEntitiesPainter extends CustomPainter {
 // Reusable entity artwork
 // -----------------------------------------------------------------------------
 
+/// Paints a guard's flashlight-style vision cone on the rooftop floor.
+void _paintGuardVisionCone(
+  Canvas canvas,
+  Offset apex,
+  double facing,
+  bool alerted,
+  double time,
+) {
+  const range = GameTuning.guardVisionRangePx;
+  const half = GameTuning.guardVisionHalfAngleRad;
+  final direction = facing >= 0 ? 0.0 : math.pi;
+  final color = alerted ? AppColors.error : AppColors.goldAccent;
+  final rect = Rect.fromCircle(center: apex, radius: range);
+  final cone = Path()
+    ..moveTo(apex.dx, apex.dy)
+    ..arcTo(rect, direction - half, half * 2, false)
+    ..close();
+
+  final pulse = 0.85 + 0.15 * math.sin(time * (alerted ? 12 : 4));
+  canvas.drawPath(
+    cone,
+    Paint()
+      ..shader = RadialGradient(
+        colors: [
+          AppColors.alpha(color, (alerted ? 0.32 : 0.16) * pulse),
+          AppColors.alpha(color, 0.0),
+        ],
+        stops: const [0.12, 1.0],
+      ).createShader(rect),
+  );
+  canvas.drawPath(
+    cone,
+    Paint()
+      ..color = AppColors.alpha(color, alerted ? 0.60 : 0.28)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = alerted ? 1.6 : 1.1,
+  );
+}
+
+/// Pulsing "!" badge above an alerted guard.
+void _paintAlertBadge(Canvas canvas, Offset center, double time) {
+  final bob = math.sin(time * 10) * 1.6;
+  final badge = center + Offset(0, -36 + bob);
+  canvas.drawCircle(badge, 9.5, Paint()..color = AppColors.error);
+  canvas.drawRRect(
+    RRect.fromRectAndRadius(
+      Rect.fromCenter(
+        center: badge + const Offset(0, -2),
+        width: 2.8,
+        height: 7.5,
+      ),
+      const Radius.circular(1.4),
+    ),
+    Paint()..color = AppColors.deepIndigo,
+  );
+  canvas.drawCircle(
+    badge + const Offset(0, 4.4),
+    1.6,
+    Paint()..color = AppColors.deepIndigo,
+  );
+}
+
+/// Floating "Zzz" letters above a napping cat.
+void _paintSleepZzz(
+  Canvas canvas,
+  Offset center,
+  double time,
+  double seed,
+) {
+  final stroke = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 1.8
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round;
+  for (var i = 0; i < 3; i++) {
+    final phase = (time * 0.55 + i * 0.33 + seed * 7) % 1.0;
+    final size = 4.0 + i * 1.5;
+    final pos =
+        center + Offset(14 + i * 6 + phase * 4, -18 - i * 7 - phase * 8);
+    final alpha = ((1 - phase) * (0.35 + 0.55 * (i / 2))).clamp(0.0, 0.9);
+    stroke.color = AppColors.alpha(AppColors.creamText, alpha);
+    final path = Path()
+      ..moveTo(pos.dx, pos.dy)
+      ..lineTo(pos.dx + size, pos.dy)
+      ..lineTo(pos.dx, pos.dy + size)
+      ..lineTo(pos.dx + size, pos.dy + size);
+    canvas.drawPath(path, stroke);
+  }
+}
+
 /// Paints the nest zone with a rotating dashed teal ring, glow and twig nest.
 void paintNest(
   Canvas canvas,
@@ -831,8 +975,9 @@ void paintNest(
   double radius, {
   double time = 0,
   double bankFlash = 0,
+  NestStyle style = NestStyle.twig,
 }) {
-  // Soft teal aura.
+  // Soft coloured aura (colour depends on the equipped nest style).
   final glowRadius = radius * 1.72;
   canvas.drawCircle(
     center,
@@ -840,9 +985,9 @@ void paintNest(
     Paint()
       ..shader = RadialGradient(
         colors: [
-          AppColors.alpha(AppColors.secondary, 0.42 + 0.25 * bankFlash),
-          AppColors.alpha(AppColors.secondary, 0.14 + 0.10 * bankFlash),
-          AppColors.alpha(AppColors.secondary, 0.0),
+          AppColors.alpha(style.glow, 0.42 + 0.25 * bankFlash),
+          AppColors.alpha(style.glow, 0.14 + 0.10 * bankFlash),
+          AppColors.alpha(style.glow, 0.0),
         ],
         stops: const [0.0, 0.56, 1.0],
       ).createShader(Rect.fromCircle(center: center, radius: glowRadius)),
@@ -850,7 +995,7 @@ void paintNest(
 
   // Rotating dashed ring.
   final ringPaint = Paint()
-    ..color = AppColors.alpha(AppColors.secondary, 0.95)
+    ..color = AppColors.alpha(style.ring, 0.95)
     ..style = PaintingStyle.stroke
     ..strokeWidth = 2.2
     ..strokeCap = StrokeCap.round;
@@ -872,13 +1017,19 @@ void paintNest(
     center,
     innerRadius,
     Paint()
-      ..color = AppColors.alpha(AppColors.accent, 0.72)
+      ..color = AppColors.alpha(style.accent, 0.72)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2,
   );
 
   // Twig nest with golden eggs.
-  _paintTwigNest(canvas, center + Offset(0, innerRadius * 0.14), innerRadius * 0.66);
+  _paintTwigNest(
+    canvas,
+    center + Offset(0, innerRadius * 0.14),
+    innerRadius * 0.66,
+    twigColors: style.twigs,
+    accent: style.accent,
+  );
 
   // Expanding flash ring when loot has just been banked.
   if (bankFlash > 0) {
@@ -894,7 +1045,17 @@ void paintNest(
   }
 }
 
-void _paintTwigNest(Canvas canvas, Offset center, double r) {
+void _paintTwigNest(
+  Canvas canvas,
+  Offset center,
+  double r, {
+  List<Color> twigColors = const [
+    Color(0xFFD9A15B),
+    Color(0xFFB77A3F),
+    Color(0xFFF0C27B),
+  ],
+  Color accent = AppColors.goldAccent,
+}) {
   // Hollow shadow.
   canvas.drawOval(
     Rect.fromCenter(center: center + Offset(0, r * 0.12), width: r * 2.05, height: r * 1.05),
@@ -911,7 +1072,6 @@ void _paintTwigNest(Canvas canvas, Offset center, double r) {
     width: r * 2.08,
     height: r * 1.12,
   );
-  const twigColors = [Color(0xFFD9A15B), Color(0xFFB77A3F), Color(0xFFF0C27B)];
   for (var i = 0; i < 12; i++) {
     final angle = i * (math.pi * 2 / 12) + 0.2;
     final paint = Paint()
@@ -942,7 +1102,7 @@ void _paintTwigNest(Canvas canvas, Offset center, double r) {
     math.pi * 0.64,
     false,
     Paint()
-      ..color = const Color(0xFFE7B36B)
+      ..color = twigColors[2]
       ..style = PaintingStyle.stroke
       ..strokeWidth = math.max(1.8, r * 0.12)
       ..strokeCap = StrokeCap.round,
@@ -953,7 +1113,7 @@ void _paintTwigNest(Canvas canvas, Offset center, double r) {
     math.pi * 0.26,
     false,
     Paint()
-      ..color = const Color(0xFF9B6234)
+      ..color = twigColors[1]
       ..style = PaintingStyle.stroke
       ..strokeWidth = math.max(1.6, r * 0.10)
       ..strokeCap = StrokeCap.round,
@@ -962,7 +1122,7 @@ void _paintTwigNest(Canvas canvas, Offset center, double r) {
   // Golden eggs (the cache).
   final egg1 = center + Offset(-r * 0.26, -r * 0.02);
   final egg2 = center + Offset(r * 0.24, r * 0.05);
-  canvas.drawCircle(egg1, r * 0.22, Paint()..color = AppColors.goldAccent);
+  canvas.drawCircle(egg1, r * 0.22, Paint()..color = accent);
   canvas.drawCircle(
     egg1 + Offset(-r * 0.06, -r * 0.07),
     r * 0.065,
@@ -1635,6 +1795,7 @@ void paintPlayerCrow(
   bool blinkHidden = false,
   bool shielded = false,
   List<ShinyKind> carriedKinds = const [],
+  CrowSkin skin = CrowSkin.classic,
   double size = 62,
 }) {
   final carried = carriedKinds.length;
@@ -1693,9 +1854,9 @@ void paintPlayerCrow(
     canvas.translate(-32, -32);
     paintCrowMascot(
       canvas,
-      bodyColor: AppColors.deepIndigo,
-      outlineColor: AppColors.creamText,
-      wingColor: AppColors.duskPurple,
+      bodyColor: skin.body,
+      outlineColor: skin.outline,
+      wingColor: skin.wing,
       showStar: false,
     );
     canvas.restore();

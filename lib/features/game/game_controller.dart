@@ -70,6 +70,21 @@ abstract final class GameTuning {
   static const int carryCapacity = 3;
   static const int shinyCount = 6;
 
+  /// Marathon mode: short starting clock, every bank adds time.
+  static const double marathonStartSeconds = 20.0;
+  static const double marathonBankBonusSeconds = 4.0;
+
+  /// Daily modifier extras.
+  static const int goldenHourFullLoadBonus = 40;
+  static const double goldenHourBankSeconds = 1.0;
+  static const double clockworkBankSeconds = 2.0;
+  static const double featherFrenzyIntervalScale = 0.4;
+
+  /// Juice: brief freeze-frame and camera shake on a hazard hit.
+  static const double hitStopSeconds = 0.07;
+  static const double shakeSeconds = 0.32;
+  static const double shakeMagnitudePx = 7.0;
+
   static const double crowRadiusPx = 24;
   static const double crowSpeedPx = 235;
   static const double shinyPickupRadiusPx = 34;
@@ -82,6 +97,18 @@ abstract final class GameTuning {
   static const double invulnerableSeconds = 1.6;
   static const double shinyRespawnSeconds = 1.4;
   static const double bankCooldownSeconds = 0.9;
+
+  /// Dynamic hazard tuning.
+  static const double guardVisionRangePx = 132;
+  static const double guardVisionHalfAngleRad = 0.52; // ~30 degrees
+  static const double guardAlertSeconds = 2.2;
+  static const double guardAlertSpeedFactor = 1.7;
+  static const double catSleepSeconds = 2.2;
+  static const double catAwakeSeconds = 3.6;
+  static const double catLungeRangePx = 95;
+  static const double catLungeSpeedPx = 250;
+  static const double catLungeSeconds = 0.42;
+  static const double catLungeCooldownSeconds = 2.6;
 
   /// Power-up tuning.
   static const double powerUpPickupRadiusPx = 40;
@@ -152,6 +179,28 @@ class Hazard {
   Offset position;
   int nextIndex = 1;
   double facing = 1;
+
+  /// Cats: true while curled up asleep (stationary until startled).
+  bool sleeping = false;
+
+  /// Cats: seconds left before switching between asleep and awake.
+  double stateTimer = 0;
+
+  /// Cats: remaining time of a pounce toward the crow.
+  double lungeTimer = 0;
+
+  /// Cats: velocity of the current pounce, logical pixels per second.
+  Offset lungeVelocity = Offset.zero;
+
+  /// Cats: seconds before another pounce is allowed.
+  double lungeCooldown = 0;
+
+  /// Guards: seconds left of alerted (faster) patrol speed.
+  double alertTimer = 0;
+
+  bool get isAlert => alertTimer > 0;
+
+  bool get isLunging => lungeTimer > 0;
 }
 
 /// Short-lived floating text such as "+30" or "Dropped 2!".
@@ -244,12 +293,26 @@ const List<Offset> _guardLoopLower = [
 class GameController extends ChangeNotifier {
   GameController({
     required this.difficulty,
+    this.mode = GameMode.classic,
     required int bestScore,
     this.onBestScore,
+    this.onRoundFinished,
     this.onSfx,
     this.onHaptic,
+    DailyChallenge? dailyChallenge,
+    int? seed,
     math.Random? random,
-  }) : _random = random ?? math.Random(),
+  }) : _daily =
+           dailyChallenge ??
+           (mode == GameMode.daily ? DailyChallenge.today() : null),
+       _random = random ??
+           math.Random(
+             seed ??
+                 dailyChallenge?.seed ??
+                 (mode == GameMode.daily
+                     ? DailyChallenge.today().seed
+                     : null),
+           ),
        _bestAtStart = bestScore,
        _bestScore = bestScore {
     _reset();
@@ -257,8 +320,22 @@ class GameController extends ChangeNotifier {
 
   final Difficulty difficulty;
 
+  /// Which way to play: Classic, Marathon or Daily Challenge.
+  final GameMode mode;
+
+  final DailyChallenge? _daily;
+
+  /// Today's daily challenge details when playing [GameMode.daily].
+  DailyChallenge? get daily => _daily;
+
+  /// Active daily rule twist, or null outside the Daily Challenge.
+  DailyModifier? get dailyModifier => _daily?.modifier;
+
   /// Called whenever the player beats their stored best score.
   final ValueChanged<int>? onBestScore;
+
+  /// Called once when the round finishes with the final stats.
+  final ValueChanged<GameRoundSummary>? onRoundFinished;
 
   /// Sound cue sink, usually wired to [GameAudio.sfx].
   final void Function(GameSfx cue, double pitch)? onSfx;
@@ -288,9 +365,24 @@ class GameController extends ChangeNotifier {
   /// Kinds currently riding on the crow's back.
   List<ShinyKind> get carriedKinds => List.unmodifiable(_carriedKinds);
 
-  /// Sum of the base value of everything currently carried.
+  /// Sum of the base value of everything currently carried (including any
+  /// active daily modifier).
   int get carriedValue =>
-      _carriedKinds.fold(0, (sum, kind) => sum + kind.points);
+      _carriedKinds.fold(0, (sum, kind) => sum + _pointsFor(kind));
+
+  int _pointsFor(ShinyKind kind) {
+    switch (dailyModifier) {
+      case DailyModifier.goldRush:
+        return (kind.points * 1.5).round();
+      case DailyModifier.diamondRain:
+        return kind == ShinyKind.diamond ? kind.points * 2 : kind.points;
+      case DailyModifier.featherFrenzy:
+      case DailyModifier.goldenHour:
+      case DailyModifier.clockwork:
+      case null:
+        return kind.points;
+    }
+  }
 
   // --- Combo & round statistics ---------------------------------------------
 
@@ -321,6 +413,17 @@ class GameController extends ChangeNotifier {
 
   /// Number of hazard collisions this round.
   int hazardsHit = 0;
+
+  /// Brief freeze-frame and camera shake left after a hazard hit.
+  double hitStopTimer = 0;
+  double shakeTimer = 0;
+
+  /// Monotonic counter bumped on every real hazard hit, used by the screen
+  /// to trigger shake animations.
+  int hitCount = 0;
+
+  /// Stats snapshot of the last finished round, or null while playing.
+  GameRoundSummary? lastSummary;
 
   /// True once the current round's score has passed the stored best.
   bool beatBest = false;
@@ -356,6 +459,7 @@ class GameController extends ChangeNotifier {
 
   double _powerUpSpawnTimer = GameTuning.powerUpFirstSpawnSeconds;
   double _trailTimer = 0;
+  double _roundStartSeconds = GameTuning.roundSeconds.toDouble();
 
   int get bestScore => _bestScore;
   int get capacity => GameTuning.carryCapacity;
@@ -363,11 +467,15 @@ class GameController extends ChangeNotifier {
   bool get isFinished => phase == GamePhase.finished;
   bool get isPlaying => phase == GamePhase.playing;
 
-  /// Whole seconds shown in the timer pill (60 -> 0).
-  int get secondsLeft => timeLeft.ceil().clamp(0, GameTuning.roundSeconds);
+  /// Whole seconds shown in the timer pill. Classic starts at 60; bonuses and
+  /// Marathon mode can push it higher.
+  int get secondsLeft => math.max(0, timeLeft.ceil());
 
   double get progress =>
-      (1 - (timeLeft / GameTuning.roundSeconds)).clamp(0.0, 1.0);
+      (1 - (timeLeft / _roundStartSeconds)).clamp(0.0, 1.0);
+
+  /// True while the hit-stop freeze frame is active.
+  bool get isHitStopped => hitStopTimer > 0;
 
   /// True when the crow can currently collect loot.
   bool get canPickUp => carried < capacity && stunTimer <= 0;
@@ -378,10 +486,20 @@ class GameController extends ChangeNotifier {
 
   void _reset() {
     phase = GamePhase.playing;
-    timeLeft = GameTuning.roundSeconds.toDouble();
+    _roundStartSeconds = mode == GameMode.marathon
+        ? GameTuning.marathonStartSeconds
+        : GameTuning.roundSeconds.toDouble();
+    timeLeft = _roundStartSeconds;
     clock = 0;
     elapsed = 0;
     score = 0;
+    hitStopTimer = 0;
+    shakeTimer = 0;
+    hitCount = 0;
+    lastSummary = null;
+    powerUpIntervalScale = dailyModifier == DailyModifier.featherFrenzy
+        ? GameTuning.featherFrenzyIntervalScale
+        : 1.0;
     _carriedKinds.clear();
     streak = 0;
     bankedItems = 0;
@@ -408,12 +526,17 @@ class GameController extends ChangeNotifier {
     joystick = Offset.zero;
     joystickActive = false;
 
+    // The Daily Challenge shuffles which shiny sits at each spot using its
+    // date-derived seed so every player gets the same layout, even after a
+    // restart (the gameplay RNG has moved on by then).
+    final kinds = [for (final spec in _initialShinies) spec.kind];
+    if (_daily != null) kinds.shuffle(math.Random(_daily.seed));
     shinies
       ..clear()
       ..addAll([
         for (var i = 0; i < _initialShinies.length; i++)
           ShinyItem(
-            kind: _initialShinies[i].kind,
+            kind: kinds[i],
             position: _initialShinies[i].position,
             phase: i * 1.37,
           ),
@@ -433,6 +556,17 @@ class GameController extends ChangeNotifier {
             speedFactor: 0.95,
           ),
       ]);
+
+    // Cats nap for a moment before they start prowling.
+    for (var i = 0; i < hazards.length; i++) {
+      final hazard = hazards[i];
+      if (hazard.kind == HazardKind.cat) {
+        hazard.sleeping = true;
+        hazard.stateTimer =
+            GameTuning.catSleepSeconds + (i >= 2 ? 1.4 : 0);
+        hazard.lungeCooldown = 0.8;
+      }
+    }
   }
 
   /// The playing-zone viewport size, reported by the layout builder.
@@ -458,6 +592,12 @@ class GameController extends ChangeNotifier {
     }
     joystick = next;
     joystickActive = active && phase == GamePhase.playing;
+    notifyListeners();
+  }
+
+  /// Restarts the round from scratch (used by the pause menu).
+  void restart() {
+    _reset();
     notifyListeners();
   }
 
@@ -491,6 +631,13 @@ class GameController extends ChangeNotifier {
     final step = dt.clamp(0.0, 0.05);
     if (step <= 0) return;
 
+    // Hit-stop: a tiny freeze frame sells the impact of getting caught.
+    if (hitStopTimer > 0) {
+      hitStopTimer = math.max(0, hitStopTimer - step);
+      notifyListeners();
+      return;
+    }
+
     clock += step;
     elapsed += step;
     timeLeft -= step;
@@ -506,6 +653,7 @@ class GameController extends ChangeNotifier {
     invulnerableTimer = math.max(0, invulnerableTimer - step);
     bankCooldown = math.max(0, bankCooldown - step);
     bankFlash = math.max(0, bankFlash - step * 2.4);
+    shakeTimer = math.max(0, shakeTimer - step);
 
     _updateCrow(step);
     _updateShinies(step);
@@ -764,31 +912,135 @@ class GameController extends ChangeNotifier {
 
   void _updateHazards(double step) {
     for (final hazard in hazards) {
-      final target = hazard.path[hazard.nextIndex];
-      final fromPx = _toPx(hazard.position);
-      final toPx = _toPx(target);
-      final delta = toPx - fromPx;
-      final distance = delta.distance;
-
-      if (delta.dx.abs() > 0.5) {
-        hazard.facing = delta.dx.isNegative ? -1 : 1;
-      }
-
-      final stride =
-          difficulty.hazardSpeed * hazard.speedFactor * step;
-      if (distance <= stride || distance < 0.001) {
-        // Snap to the waypoint and carry the remainder toward the next one
-        // on a following frame.
-        hazard.position = target;
-        hazard.nextIndex = (hazard.nextIndex + 1) % hazard.path.length;
+      hazard.lungeCooldown = math.max(0, hazard.lungeCooldown - step);
+      if (hazard.kind == HazardKind.cat) {
+        _updateCat(hazard, step);
       } else {
-        final moved = fromPx + delta / distance * stride;
-        hazard.position = Offset(
-          moved.dx / _arena.width,
-          moved.dy / _arena.height,
-        );
+        _updateGuard(hazard, step);
       }
     }
+  }
+
+  void _updateGuard(Hazard hazard, double step) {
+    if (hazard.alertTimer > 0) {
+      hazard.alertTimer = math.max(0, hazard.alertTimer - step);
+    } else {
+      // Vision cone: guards notice the crow ahead of them within range.
+      final toCrow = _toPx(crowPos) - _toPx(hazard.position);
+      final dist = toCrow.distance;
+      if (dist > 0.1 && dist <= GameTuning.guardVisionRangePx) {
+        final cosAngle = (toCrow.dx * hazard.facing) / dist;
+        if (cosAngle >= math.cos(GameTuning.guardVisionHalfAngleRad)) {
+          hazard.alertTimer = GameTuning.guardAlertSeconds;
+          floaters.add(
+            FloatingText(
+              text: '!',
+              position: hazard.position + const Offset(0, -0.075),
+              color: AppColors.error,
+              fontSize: 22,
+              life: 0.8,
+            ),
+          );
+        }
+      }
+    }
+
+    _advanceAlongPath(
+      hazard,
+      step,
+      hazard.isAlert ? GameTuning.guardAlertSpeedFactor : 1.0,
+    );
+  }
+
+  void _updateCat(Hazard hazard, double step) {
+    // Mid-pounce: fly straight at where the crow was when the cat jumped.
+    if (hazard.lungeTimer > 0) {
+      hazard.lungeTimer = math.max(0, hazard.lungeTimer - step);
+      final movedPx = _toPx(hazard.position) + hazard.lungeVelocity * step;
+      hazard.position = Offset(
+        (movedPx.dx / _arena.width).clamp(0.04, 0.96),
+        (movedPx.dy / _arena.height).clamp(0.24, 0.94),
+      );
+      if (hazard.lungeTimer == 0) {
+        hazard.lungeCooldown = GameTuning.catLungeCooldownSeconds;
+      }
+      return;
+    }
+
+    hazard.stateTimer = math.max(0, hazard.stateTimer - step);
+    if (hazard.sleeping) {
+      if (hazard.stateTimer <= 0) {
+        hazard.sleeping = false;
+        hazard.stateTimer = GameTuning.catAwakeSeconds;
+      }
+      return;
+    }
+
+    if (hazard.stateTimer <= 0) {
+      hazard.sleeping = true;
+      hazard.stateTimer = GameTuning.catSleepSeconds;
+      return;
+    }
+
+    // Awake cats pounce on a crow that strays too close.
+    if (hazard.lungeCooldown <= 0 &&
+        stunTimer <= 0 &&
+        invulnerableTimer <= 0) {
+      final toCrow = _toPx(crowPos) - _toPx(hazard.position);
+      final dist = toCrow.distance;
+      if (dist > 0.1 && dist <= GameTuning.catLungeRangePx) {
+        hazard.lungeTimer = GameTuning.catLungeSeconds;
+        hazard.lungeVelocity =
+            toCrow / dist * GameTuning.catLungeSpeedPx;
+        if (toCrow.dx.abs() > 4) {
+          hazard.facing = toCrow.dx.isNegative ? -1 : 1;
+        }
+        return;
+      }
+    }
+
+    _advanceAlongPath(hazard, step, 1.0);
+  }
+
+  void _advanceAlongPath(
+    Hazard hazard,
+    double step,
+    double speedMultiplier,
+  ) {
+    final target = hazard.path[hazard.nextIndex];
+    final fromPx = _toPx(hazard.position);
+    final toPx = _toPx(target);
+    final delta = toPx - fromPx;
+    final distance = delta.distance;
+
+    if (delta.dx.abs() > 0.5) {
+      hazard.facing = delta.dx.isNegative ? -1 : 1;
+    }
+
+    final stride = difficulty.hazardSpeed *
+        hazard.speedFactor *
+        speedMultiplier *
+        step;
+    if (distance <= stride || distance < 0.001) {
+      hazard.position = target;
+      hazard.nextIndex = _nextWaypoint(hazard);
+    } else {
+      final moved = fromPx + delta / distance * stride;
+      hazard.position = Offset(
+        moved.dx / _arena.width,
+        moved.dy / _arena.height,
+      );
+    }
+  }
+
+  /// Picks a random different waypoint so patrol routes never repeat
+  /// predictably.
+  int _nextWaypoint(Hazard hazard) {
+    final count = hazard.path.length;
+    if (count <= 2) return (hazard.nextIndex + 1) % count;
+    var next = _random.nextInt(count - 1);
+    if (next >= hazard.nextIndex) next += 1;
+    return next;
   }
 
   void _checkHazards() {
@@ -814,6 +1066,7 @@ class GameController extends ChangeNotifier {
       shieldActive = false;
       invulnerableTimer = GameTuning.shieldInvulnerableSeconds;
       bankCooldown = math.max(bankCooldown, 0.5);
+      shakeTimer = GameTuning.shakeSeconds * 0.5;
       _velPx = direction * 220;
       floaters.add(
         FloatingText(
@@ -834,6 +1087,9 @@ class GameController extends ChangeNotifier {
     invulnerableTimer = GameTuning.invulnerableSeconds;
     bankCooldown = math.max(bankCooldown, 0.7);
     hazardsHit += 1;
+    hitCount += 1;
+    hitStopTimer = GameTuning.hitStopSeconds;
+    shakeTimer = GameTuning.shakeSeconds;
     streak = 0;
     onSfx?.call(GameSfx.hit, 1.0);
     onHaptic?.call(GameHaptic.heavy);
@@ -881,10 +1137,21 @@ class GameController extends ChangeNotifier {
 
     final base = carriedValue;
     final fullLoad = items >= GameTuning.carryCapacity
-        ? GameTuning.fullLoadBonus
+        ? (dailyModifier == DailyModifier.goldenHour
+              ? GameTuning.goldenHourFullLoadBonus
+              : GameTuning.fullLoadBonus)
         : 0;
     final multiplier = nextBankMultiplier;
     final gain = ((base + fullLoad) * multiplier).round();
+
+    // Marathon and the daily timed modifiers extend the clock on every bank.
+    final timeBonus = switch ((mode, dailyModifier)) {
+      (GameMode.marathon, _) => GameTuning.marathonBankBonusSeconds,
+      (_, DailyModifier.goldenHour) => GameTuning.goldenHourBankSeconds,
+      (_, DailyModifier.clockwork) => GameTuning.clockworkBankSeconds,
+      _ => 0.0,
+    };
+    if (timeBonus > 0) timeLeft += timeBonus;
 
     score += gain;
     bankedItems += items;
@@ -911,6 +1178,7 @@ class GameController extends ChangeNotifier {
     final bonusParts = <String>[
       if (multiplier > 1.0) 'x${_formatMultiplier(multiplier)} combo',
       if (fullLoad > 0) 'full load +$fullLoad',
+      if (timeBonus > 0) '+${_formatSeconds(timeBonus)}s',
     ];
     if (bonusParts.isNotEmpty) {
       floaters.add(
@@ -942,6 +1210,12 @@ class GameController extends ChangeNotifier {
   String _formatMultiplier(double value) {
     final text = value.toStringAsFixed(2);
     return text.endsWith('0') ? value.toStringAsFixed(1) : text;
+  }
+
+  String _formatSeconds(double value) {
+    return value == value.roundToDouble()
+        ? value.toStringAsFixed(0)
+        : value.toStringAsFixed(1);
   }
 
   void _spawnBurst(
@@ -993,10 +1267,28 @@ class GameController extends ChangeNotifier {
     joystickActive = false;
     _velPx = Offset.zero;
     stunTimer = 0;
+    hitStopTimer = 0;
+    shakeTimer = 0;
     onSfx?.call(GameSfx.roundEnd, 1.0);
     onHaptic?.call(GameHaptic.medium);
 
     _recordBestIfNeeded();
+    final summary = GameRoundSummary(
+      score: score,
+      difficulty: difficulty,
+      mode: mode,
+      dailyModifier: dailyModifier,
+      bankedItems: bankedItems,
+      droppedItems: droppedItems,
+      stolenItems: stolenItems,
+      banksMade: banksMade,
+      bestBank: bestBank,
+      bestStreak: bestStreak,
+      hazardsHit: hazardsHit,
+      powerUpsCollected: powerUpsCollected,
+    );
+    lastSummary = summary;
+    onRoundFinished?.call(summary);
   }
 
   // ---------------------------------------------------------------------------

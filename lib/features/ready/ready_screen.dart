@@ -61,12 +61,22 @@ class _ReadyScreenState extends State<ReadyScreen> {
     _started = true;
     _timer?.cancel();
     final settings = AppSettingsScope.read(context);
+    final mode = settings.mode;
+    final difficulty = settings.difficulty;
+    final daily = mode == GameMode.daily ? DailyChallenge.today() : null;
     Navigator.of(context).pushReplacementNamed(
       AppRoutes.game,
       arguments: GameRouteArgs(
-        difficulty: settings.difficulty,
-        bestScore: settings.bestScore,
-        onBestScore: settings.recordScore,
+        difficulty: difficulty,
+        mode: mode,
+        bestScore: settings.bestFor(mode, difficulty, date: daily?.date),
+        onBestScore: (score) => settings.recordScore(
+          score,
+          difficulty: difficulty,
+          mode: mode,
+          dailyDate: daily?.date,
+        ),
+        onRoundFinished: settings.recordRound,
         showTutorial: settings.showTutorial,
       ),
     );
@@ -74,6 +84,8 @@ class _ReadyScreenState extends State<ReadyScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final settings = AppSettingsScope.of(context);
+    final mode = settings.mode;
     return Scaffold(
       body: Stack(
         fit: StackFit.expand,
@@ -123,17 +135,33 @@ class _ReadyScreenState extends State<ReadyScreen> {
               child: Column(
                 children: [
                   _ReadyHud(
+                    mode: mode,
                     onCancel: () => Navigator.of(context).maybePop(),
                   ),
                   Expanded(
-                    child: Center(
-                      child: _ReadyCard(
-                        count: _count,
-                        onTap: _startGame,
+                    child: LayoutBuilder(
+                      builder: (context, constraints) => Center(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: SizedBox(
+                            width: constraints.maxWidth,
+                            child: _ReadyCard(
+                              count: _count,
+                              onTap: _startGame,
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ),
-                  const SizedBox(height: 40),
+                  _ModeSelector(mode: mode, onChanged: settings.setMode),
+                  const SizedBox(height: AppSpacing.sm),
+                  _ModeInfo(
+                    mode: mode,
+                    difficulty: settings.difficulty,
+                    best: settings.bestFor(mode, settings.difficulty),
+                  ),
+                  const SizedBox(height: 24),
                 ],
               ),
             ),
@@ -144,15 +172,19 @@ class _ReadyScreenState extends State<ReadyScreen> {
   }
 }
 
-/// Top HUD preview: cancel button, score 0, carried 0/3 and timer 60s.
+/// Top HUD preview: cancel button, score 0, carried 0/3 and the starting
+/// timer for the selected mode.
 class _ReadyHud extends StatelessWidget {
-  const _ReadyHud({required this.onCancel});
+  const _ReadyHud({required this.mode, required this.onCancel});
 
+  final GameMode mode;
   final VoidCallback onCancel;
 
   @override
   Widget build(BuildContext context) {
+    final startSeconds = mode == GameMode.marathon ? 20 : 60;
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         AppIconButton(
           key: const Key('ready-back-btn'),
@@ -161,36 +193,214 @@ class _ReadyHud extends StatelessWidget {
           onPressed: onCancel,
         ),
         const SizedBox(width: AppSpacing.sm),
-        const HudChip(
-          key: Key('ready-score'),
-          icon: Icons.stars,
-          iconColor: AppColors.accent,
-          iconSize: 16,
-          horizontalPadding: AppSpacing.sm,
-          label: '0',
-          semanticLabel: 'Score 0',
-        ),
-        const Spacer(),
-        const HudChip(
-          key: Key('ready-carry'),
-          icon: Icons.diamond,
-          iconColor: AppColors.accent,
-          iconSize: 16,
-          horizontalPadding: AppSpacing.sm,
-          label: '0/3',
-          semanticLabel: 'Carrying 0 of 3 shinies',
-        ),
-        const SizedBox(width: AppSpacing.sm),
-        const HudChip(
-          key: Key('ready-timer'),
-          icon: Icons.timer_outlined,
-          iconColor: AppColors.secondary,
-          iconSize: 16,
-          horizontalPadding: AppSpacing.sm,
-          label: '60s',
-          semanticLabel: 'Timer 60 seconds',
+        // Chips wrap onto a second line on very narrow / large-text layouts
+        // instead of overflowing the HUD row.
+        Expanded(
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            runSpacing: AppSpacing.xs,
+            spacing: AppSpacing.sm,
+            children: [
+              const HudChip(
+                key: Key('ready-score'),
+                icon: Icons.stars,
+                iconColor: AppColors.accent,
+                iconSize: 16,
+                horizontalPadding: AppSpacing.sm,
+                label: '0',
+                semanticLabel: 'Score 0',
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const HudChip(
+                    key: Key('ready-carry'),
+                    icon: Icons.diamond,
+                    iconColor: AppColors.accent,
+                    iconSize: 16,
+                    horizontalPadding: AppSpacing.sm,
+                    label: '0/3',
+                    semanticLabel: 'Carrying 0 of 3 shinies',
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                  HudChip(
+                    key: const Key('ready-timer'),
+                    icon: mode == GameMode.marathon
+                        ? Icons.all_inclusive
+                        : Icons.timer_outlined,
+                    iconColor: AppColors.secondary,
+                    iconSize: 16,
+                    horizontalPadding: AppSpacing.sm,
+                    label: '${startSeconds}s',
+                    semanticLabel: 'Timer $startSeconds seconds',
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ],
+    );
+  }
+}
+
+/// Three-way pill selector for Classic, Marathon and Daily modes.
+class _ModeSelector extends StatelessWidget {
+  const _ModeSelector({required this.mode, required this.onChanged});
+
+  final GameMode mode;
+  final ValueChanged<GameMode> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: AppColors.alpha(AppColors.surface, 0.85),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: AppColors.alpha(AppColors.outlineVariant, 0.55),
+        ),
+      ),
+      child: Row(
+        children: [
+          for (final option in GameMode.values)
+            Expanded(
+              child: _ModePill(
+                key: Key('mode-${option.name}'),
+                label: option.label,
+                selected: option == mode,
+                onTap: () => onChanged(option),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ModePill extends StatelessWidget {
+  const _ModePill({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return PressableScale(
+      pressedScale: 0.96,
+      child: Material(
+        color: selected ? AppColors.primary : Colors.transparent,
+        borderRadius: BorderRadius.circular(999),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(999),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Center(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppText.labelMd.copyWith(
+                  color: selected
+                      ? AppColors.deepIndigo
+                      : AppColors.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Contextual description + personal best for the selected mode.
+class _ModeInfo extends StatelessWidget {
+  const _ModeInfo({
+    required this.mode,
+    required this.difficulty,
+    required this.best,
+  });
+
+  final GameMode mode;
+  final Difficulty difficulty;
+  final int best;
+
+  @override
+  Widget build(BuildContext context) {
+    switch (mode) {
+      case GameMode.classic:
+        return _InfoLine(
+          key: const Key('mode-info'),
+          icon: Icons.timer_outlined,
+          color: AppColors.onSurfaceVariant,
+          text: '60s heist · Best on ${difficulty.label}: $best',
+        );
+      case GameMode.marathon:
+        return _InfoLine(
+          key: const Key('mode-info'),
+          icon: Icons.all_inclusive,
+          color: AppColors.accent,
+          text: 'Start with 20s · every bank adds +4s · Best: $best',
+        );
+      case GameMode.daily:
+        final daily = DailyChallenge.today();
+        return _InfoLine(
+          key: const Key('mode-info'),
+          icon: daily.modifier.icon,
+          color: AppColors.secondary,
+          text:
+              'Daily · ${daily.modifier.label}: ${daily.modifier.description}'
+              ' · Best today: $best',
+        );
+    }
+  }
+}
+
+class _InfoLine extends StatelessWidget {
+  const _InfoLine({
+    super.key,
+    required this.icon,
+    required this.color,
+    required this.text,
+  });
+
+  final IconData icon;
+  final Color color;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppColors.alpha(AppColors.surface, 0.72),
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        border: Border.all(color: AppColors.alpha(color, 0.35)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 16, color: color),
+          const SizedBox(width: AppSpacing.xs),
+          Flexible(
+            child: Text(
+              text,
+              textAlign: TextAlign.center,
+              style: AppText.labelSm.copyWith(color: color),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

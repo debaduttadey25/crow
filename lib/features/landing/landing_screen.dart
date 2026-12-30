@@ -26,6 +26,10 @@ class LandingScreen extends StatelessWidget {
     Navigator.of(context).pushNamed(AppRoutes.settings);
   }
 
+  void _openProfile(BuildContext context) {
+    Navigator.of(context).pushNamed(AppRoutes.profile);
+  }
+
   @override
   Widget build(BuildContext context) {
     final settings = AppSettingsScope.of(context);
@@ -56,35 +60,66 @@ class LandingScreen extends StatelessWidget {
             ),
             child: Column(
               children: [
-                // Top bar: best score chip.
-                BestScoreChip(bestScore: settings.bestScore),
+                // Top bar: best score chip + profile / collection shortcut.
+                Row(
+                  children: [
+                    BestScoreChip(bestScore: settings.bestScore),
+                    const Spacer(),
+                    AppIconButton(
+                      key: const Key('profile-btn'),
+                      icon: Icons.person_rounded,
+                      semanticLabel: 'Profile and collection',
+                      onPressed: () => _openProfile(context),
+                    ),
+                  ],
+                ),
 
-                // Centre brand hero.
+                // Centre brand hero. Scrolls instead of overflowing on very
+                // short screens or with large accessibility text.
                 Expanded(
-                  child: Center(
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: 24, bottom: 32),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const _BrandEmblem(),
-                          const SizedBox(height: AppSpacing.md),
-                          Text(
-                            "Crow's Cache",
-                            textAlign: TextAlign.center,
-                            style: AppText.displayLgMobile.copyWith(
-                              shadows: [
-                                Shadow(
-                                  color: AppColors.alpha(AppColors.shadowInk, 0.85),
-                                  offset: const Offset(0, 4),
-                                  blurRadius: 12,
+                  child: LayoutBuilder(
+                    builder: (context, constraints) => SingleChildScrollView(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minHeight: constraints.maxHeight,
+                        ),
+                        child: Center(
+                          child: Padding(
+                            padding: const EdgeInsets.only(top: 24, bottom: 32),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const _BrandEmblem(),
+                                const SizedBox(height: AppSpacing.md),
+                                ConstrainedBox(
+                                  constraints: const BoxConstraints(maxWidth: 320),
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      "Crow's Cache",
+                                      maxLines: 1,
+                                      textAlign: TextAlign.center,
+                                      style: AppText.displayLgMobile.copyWith(
+                                        shadows: [
+                                          Shadow(
+                                            color: AppColors.alpha(
+                                              AppColors.shadowInk,
+                                              0.85,
+                                            ),
+                                            offset: const Offset(0, 4),
+                                            blurRadius: 12,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
                                 ),
+                                const SizedBox(height: AppSpacing.sm),
+                                const _Tagline(),
                               ],
                             ),
                           ),
-                          const SizedBox(height: AppSpacing.sm),
-                          const _Tagline(),
-                        ],
+                        ),
                       ),
                     ),
                   ),
